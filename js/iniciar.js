@@ -1,1 +1,0 @@
-if(window.native)(async()=>{try{st("Loading base Minecraft…");await addZip(await JSZip.loadAsync(native.vanilla()));fill();wfill();st("Minecraft 1.21.1 loaded ("+Object.keys(idx.blockstates).length+" blocks). Add your mods and choose a world.")}catch(e){st("Failed to load base Minecraft: "+e.message)}})();

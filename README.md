@@ -119,7 +119,7 @@ What the app looks for inside every archive:
 Other details:
 
 - Archives found inside archives (for example a mod that bundles other mods) are opened automatically.
-- `.class` files are ignored.
+- `.class` files are scanned on demand (only for mods that have blocks without a JSON model): the model layers built in code (`createBodyLayer` / `LayerDefinition`) are read by a small bytecode interpreter.
 - Block entries are keyed as `namespace:name`, exactly as in the game.
 - To get the blocks and textures of the base game for a version other than 1.21.1, add the Minecraft client `.jar` (`.minecraft/versions/<version>/<version>.jar`).
 - Resource packs are just archives with the same `assets` structure, so adding one provides replacement textures when it is loaded before the pack you want to override.
@@ -207,7 +207,7 @@ Open **Export options** next to the export button.
 | **Export all animation frames** | off | For animated blocks (water, lava, fire…). When on, every frame is exported as an extra atlas/texture and an extra `model_fN.mtl` is written, so you can swap materials per frame. Up to 64 frames. When off, only one frame is used. |
 | **Animation frame** | 0 | Which frame to use when "export all frames" is off. `0` is the first frame. |
 | **Optimize for Blockbench (maximum)** | on | Prepares a lean mesh: faces stay as quads, ambient occlusion is disabled, hidden and duplicate faces are removed, vertex colors are reduced to a few variations per texture and the zip is compressed more. |
-| **Max texture size (px)** | 16 | Downscales textures so the largest side is at most this value. `16` matches the game; `0` keeps the original resolution. |
+| **Max texture size (px)** | 16 | Pixels per block. A texture is only shrunk while every face that uses it keeps at least this many pixels per block, so 64×64 chest textures and mod texture sheets stay sharp while large resource-pack block textures are reduced. `16` matches the game; `0` keeps the original resolution. |
 | **FramedBlocks frame** | on | Draws the wooden frame over the camouflaged texture on FramedBlocks. |
 | **Swap camouflages of double blocks** | off | For two-part framed blocks, swaps which camouflage goes on which half. |
 | **Model scale** | 1 | Multiplier for the coordinates. `1` means one block equals one unit. |
@@ -246,8 +246,8 @@ Notes:
 
 ### Special blocks
 
-- **Fluids:** water and lava, with level-based heights, sloped surfaces that follow neighbors, correct side-face cropping and waterlogged blocks (including seagrass, kelp and bubble columns).
-- **Entity-style models** that have no block model of their own: chests (single, double, trapped, ender), shulker boxes, beds, standing and wall signs, hanging signs, banners (including their patterns and colors), mob heads and skulls (skeleton, wither skeleton, zombie, creeper, player, piglin, dragon), decorated pots, and modded chests and beds.
+- **Fluids:** water and lava, with level-based heights, sloped surfaces that follow neighbors, correct side-face cropping and waterlogged blocks (including seagrass, kelp and bubble columns). The top surface slopes together with the side walls, so there are no overhangs.
+- **Entity-style models** that have no block model of their own: chests (single, double, trapped, ender), shulker boxes, beds, standing and wall signs, hanging signs, banners (including their patterns and colors), mob heads and skulls (skeleton, wither skeleton, zombie, creeper, player, piglin, dragon), decorated pots, and modded chests and beds. Chest-type models (single, double, trapped, ender, copper and mod chests) follow the game's upside-down model layout, so lid, latch and tripwire hook are placed correctly.
 - **Camouflage blocks:** blocks from mods such as FramedBlocks and Copycat. The camouflage block stored in the block entity is read and used for the faces; double blocks can use two different camouflages. The mod's own shape is kept when possible; otherwise a vanilla shape is used as an analog (slab, stairs, fence, wall, door, trapdoor, pane, bars, carpet, ladder, torch, lever and more).
 
 ### Rendering and mesh
@@ -269,11 +269,12 @@ When a block is baked, the app tries these sources in order and stops at the fir
 
 1. The normal blockstate and its models.
 2. For camouflage/copycat blocks whose model is just a cube, a vanilla look-alike shape (slab, stairs…).
-3. The item model of the same name.
-4. A built-in entity model (chests, beds, signs…).
-5. A geometry (`.geo`) model.
-6. An approximate FramedBlocks shape (slab, stairs or panel).
-7. A cube guessed from textures named like the block (`_side`, `_top`, `_front`, `_bottom`, `_on`, `_off`).
+3. A model built in code: the decorated pot, or a mod model layer found in the mod's `.class` files whose name matches the block (the texture is matched by name under `textures/entity` or `textures/block`).
+4. The item model of the same name.
+5. A built-in entity model (chests, beds, signs…).
+6. A geometry (`.geo`) model.
+7. An approximate FramedBlocks shape (slab, stairs or panel).
+8. A cube guessed from textures named like the block (`_side`, `_top`, `_front`, `_bottom`, `_on`, `_off`).
 
 The bottom bar names the approximation that was used (for example *vanilla block shape (oak_stairs)* or *cube approximated from textures (the real model is mod code)*). Blocks that do not provide anything to draw are listed in the debug output as *with nothing to draw*.
 
@@ -281,7 +282,7 @@ The bottom bar names the approximation that was used (for example *vanilla block
 
 - A world area may contain at most about 30 million blocks. Large areas need a lot of memory; export smaller regions if the app becomes slow.
 - Worlds from before Minecraft 1.13 (numeric IDs) are not supported.
-- Blocks whose shape is created by mod code (not by a JSON model) cannot be reproduced exactly; they are approximated or drawn as a cube.
+- Blocks whose shape is created by mod code are read from `LayerDefinition` model layers when the class name or layer name matches the block name; renderers that build shapes in other ways are approximated or drawn as a cube. The orientation of such models follows the vanilla block entity convention and the `facing` property.
 - Per-state tint overrides from mods and any special shader effects are not reproduced.
 - Entity-style blocks (banners, signs, heads…) use the built-in definitions, so unusual modded versions may look different.
 - The atlas may not exceed 16384 pixels in height; if it does, the app asks you to export a smaller region, reduce the texture size or turn off the atlas.
@@ -294,7 +295,7 @@ The bottom bar names the approximation that was used (for example *vanilla block
 | --- | --- |
 | The block list is empty | Click **Add files** and add mod `.jar` files. The base game is loaded automatically in the packaged app. |
 | Textures look purple/black | The texture is missing. Add the Minecraft `.jar` or the mod that provides it. |
-| A block is shown as a plain cube | Its real model is defined by mod code. Nothing more can be done; see [How block models are found](#how-block-models-are-found). |
+| A block is shown as a plain cube | Its real model is defined by mod code that could not be matched to the block (no model layer with a similar name, or no texture under `textures/entity` or `textures/block`). See [How block models are found](#how-block-models-are-found). |
 | *Invalid bounds* | Check that every field has a number and that each "to" value is greater than or equal to its "from" value. |
 | *Region too large* | Select a smaller area. |
 | *Worlds older than 1.13 are not supported* | Open and save the world in a modern Minecraft version first. |
@@ -328,6 +329,9 @@ mineways/
     ├── textures.js    texture loading, animation metadata, transparency detection
     ├── geometry.js    face generation from model elements, UV and rotation math
     ├── special.js     entity-style models (chests, beds, signs, banners, heads…)
+    ├── jclass.js      `.class` file reader
+    ├── jvm.js         bytecode interpreter that extracts model layers
+    ├── code.js        model layers from mod code and the decorated pot
     ├── geo.js         geometry (.geo) model support
     ├── shapes.js      vanilla analogs, FramedBlocks shapes and the cube guess
     ├── camouflage.js  camouflage detection and application (FramedBlocks, Copycat)
@@ -355,6 +359,6 @@ All source files are intentionally written compactly, on a single line each, and
 
 ## Credits
 
-- Created by **Digo**. Released under the [MIT License](LICENSE).
+- Created by **Digo**.
 - Uses [three.js](https://threejs.org/) for rendering, [JSZip](https://stuk.github.io/jszip/) for archives, [Electron](https://www.electronjs.org/) and electron-builder for the desktop app, and the [Inter](https://rsms.me/inter/) font.
 - Minecraft is a trademark of Mojang Studios. This project is not affiliated with or endorsed by Mojang or Microsoft. Minecraft assets (`vanilla.zip`) are used to display and convert content you own; respect the licenses of the mods and packs you load.
